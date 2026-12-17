@@ -1,3 +1,4 @@
+const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/User");
 
@@ -11,7 +12,9 @@ const generateToken = (id) => {
 // 1. SIGNUP CONTROLLER
 exports.signup = async (req, res) => {
   try {
-    const { name, email, password } = req.body;
+    const name = req.body.name?.trim();
+    const email = req.body.email?.trim().toLowerCase();
+    const password = req.body.password;
 
     if (!name || !email || !password) {
       return res.status(400).json({ message: "All fields are required" });
@@ -27,12 +30,13 @@ exports.signup = async (req, res) => {
 
     // Unique system ID generate karein
     const systemUserId = "#BAK" + Math.floor(1000 + Math.random() * 9000);
+    const hashedPassword = await bcrypt.hash(password, 10);
 
     // MongoDB me user save karein
     const newUser = await User.create({
       name,
       email,
-      password,
+      password: hashedPassword,
       systemUserId,
       customId: systemUserId,
     });
@@ -57,22 +61,33 @@ exports.signup = async (req, res) => {
 exports.login = async (req, res) => {
   try {
     const { identifier, email, password } = req.body;
-    const userEmail = email || identifier;
+    const rawIdentifier = (email || identifier || "").trim();
 
-    if (!userEmail || !password) {
+    if (!rawIdentifier || !password) {
       return res.status(400).json({ message: "All fields are required" });
     }
 
-    // Database se user search karein
-    const user = await User.findOne({ email: userEmail });
+    // Search by email, customId, or systemUserId
+    const user = await User.findOne({
+      $or: [
+        { email: rawIdentifier.toLowerCase() },
+        { email: rawIdentifier },
+        { customId: rawIdentifier },
+        { systemUserId: rawIdentifier },
+      ],
+    });
     if (!user) {
       return res
         .status(404)
         .json({ message: "User not found. Please signup first." });
     }
 
-    // Password check
-    if (user.password !== password) {
+    // Password check (supports hashed and legacy plaintext passwords)
+    const isMatch = user.password.startsWith("$2")
+      ? await bcrypt.compare(password, user.password)
+      : user.password === password;
+
+    if (!isMatch) {
       return res.status(400).json({ message: "Invalid password" });
     }
 

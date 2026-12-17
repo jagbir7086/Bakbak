@@ -1,16 +1,18 @@
-import React, { useState, useEffect, useRef } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
-import io from "socket.io-client";
-import CallModal from "../components/CallModel"; // Fix: Match exact file name case
+import CallModal from "../components/callmodel.jsx";
+import { socket, BACKEND_URL } from "../services/socket";
 import "./Profile.css";
-
-const socket = io("http://localhost:5000");
 
 const Profile = () => {
   const navigate = useNavigate();
-  const [currentUser, setCurrentUser] = useState(
-    JSON.parse(localStorage.getItem("user")) || {},
-  );
+  const [currentUser, setCurrentUser] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("user")) || {};
+    } catch {
+      return {};
+    }
+  });
 
   // Auth Token
   const token = localStorage.getItem("token");
@@ -35,8 +37,19 @@ const Profile = () => {
     isCalling: false,
     isVideo: false,
   });
+  const [incomingCall, setIncomingCall] = useState(null);
   const mediaRecorderRef = useRef(null);
   const audioChunksRef = useRef([]);
+  const activeChatRef = useRef(null);
+  const messagesEndRef = useRef(null);
+
+  useEffect(() => {
+    activeChatRef.current = activeChat;
+  }, [activeChat]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
 
   // Default Avatar Fallback
   const defaultAvatar =
@@ -44,46 +57,89 @@ const Profile = () => {
     `https://api.dicebear.com/7.x/bottts/svg?seed=${currentUser.name || "BakBak"}`;
 
   useEffect(() => {
-    if (currentUser._id) {
+    if (!currentUser._id) return;
+
+    const registerUser = () => {
       socket.emit("register-user", currentUser._id);
+    };
+
+    if (!socket.connected) {
+      socket.connect();
+    } else {
+      registerUser();
     }
 
-    socket.on("receive-message", (newMsg) => {
-      setMessages((prev) => [...prev, newMsg]);
-    });
+    const handleReceiveMessage = (newMsg) => {
+      const chat = activeChatRef.current;
+      if (
+        chat &&
+        ((newMsg.sender === chat._id && newMsg.recipient === currentUser._id) ||
+          (newMsg.sender === currentUser._id && newMsg.recipient === chat._id))
+      ) {
+        setMessages((prev) => [...prev, newMsg]);
+      }
+    };
 
-    socket.on("message-sent", (newMsg) => {
-      setMessages((prev) => [...prev, newMsg]);
-    });
+    const handleMessageSent = (newMsg) => {
+      const chat = activeChatRef.current;
+      if (chat && newMsg.recipient === chat._id) {
+        setMessages((prev) => [...prev, newMsg]);
+      }
+    };
+
+    const handleIncomingCall = (data) => {
+      setIncomingCall(data);
+    };
+
+    const handleCallEnded = () => {
+      setIncomingCall(null);
+      setCallState({ isCalling: false, isVideo: false });
+    };
+
+    socket.on("connect", registerUser);
+    socket.on("receive-message", handleReceiveMessage);
+    socket.on("message-sent", handleMessageSent);
+    socket.on("incoming-call", handleIncomingCall);
+    socket.on("call-ended", handleCallEnded);
 
     return () => {
-      socket.off("receive-message");
-      socket.off("message-sent");
+      socket.off("connect", registerUser);
+      socket.off("receive-message", handleReceiveMessage);
+      socket.off("message-sent", handleMessageSent);
+      socket.off("incoming-call", handleIncomingCall);
+      socket.off("call-ended", handleCallEnded);
     };
-  }, [currentUser]);
+  }, [currentUser._id]);
 
   // Load Messages on selecting active chat (Includes Authorization Token)
   useEffect(() => {
     if (activeChat && currentUser._id) {
       fetch(
-        `http://localhost:5000/api/messages/${currentUser._id}/${activeChat._id}`,
+        `${BACKEND_URL}/api/messages/${currentUser._id}/${activeChat._id}`,
         {
           headers: {
             Authorization: `Bearer ${token}`,
           },
         },
       )
-        .then((res) => res.json())
+        .then((res) => {
+          if (res.status === 401) {
+            localStorage.clear();
+            navigate("/");
+            return [];
+          }
+          return res.json();
+        })
         .then((data) => setMessages(Array.isArray(data) ? data : []))
         .catch(() => setMessages([]));
     }
-  }, [activeChat, currentUser, token]);
+  }, [activeChat, currentUser._id, navigate, token]);
 
   // Handle Profile Update (Includes Authorization Token)
   const handleProfileSave = async () => {
     try {
       const res = await fetch(
-        `http://localhost:5000/api/users/update/${currentUser._id}`,
+        `${BACKEND_URL}/api/users/update/${currentUser._id}`,
         {
           method: "PUT",
           headers: {
@@ -108,7 +164,7 @@ const Profile = () => {
       } else {
         alert(data.message || "Failed to update profile");
       }
-    } catch (err) {
+    } catch {
       alert("Error updating profile!");
     }
   };
@@ -118,7 +174,7 @@ const Profile = () => {
     if (!searchQuery.trim()) return;
     try {
       const res = await fetch(
-        `http://localhost:5000/api/users/search?query=${searchQuery}`,
+        `${BACKEND_URL}/api/users/search?query=${encodeURIComponent(searchQuery.trim())}`,
         {
           headers: {
             Authorization: `Bearer ${token}`,
@@ -132,7 +188,7 @@ const Profile = () => {
         alert("User not found!");
         setSearchedUser(null);
       }
-    } catch (err) {
+    } catch {
       alert("Error searching user!");
     }
   };
@@ -154,47 +210,59 @@ const Profile = () => {
 
   // Record Voice Message
   const startRecording = async () => {
+    if (!activeChat) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       mediaRecorderRef.current = new MediaRecorder(stream);
       audioChunksRef.current = [];
 
       mediaRecorderRef.current.ondataavailable = (event) => {
-        audioChunksRef.current.push(event.data);
+        if (event.data.size > 0) {
+          audioChunksRef.current.push(event.data);
+        }
       };
 
       mediaRecorderRef.current.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
         const audioBlob = new Blob(audioChunksRef.current, {
           type: "audio/webm",
         });
-        const audioUrl = URL.createObjectURL(audioBlob);
-
-        socket.emit("send-message", {
-          sender: currentUser._id,
-          recipient: activeChat._id,
-          audioUrl: audioUrl,
-          messageType: "audio",
-        });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          socket.emit("send-message", {
+            sender: currentUser._id,
+            recipient: activeChat._id,
+            audioUrl: reader.result,
+            messageType: "audio",
+          });
+        };
+        reader.readAsDataURL(audioBlob);
       };
 
       mediaRecorderRef.current.start();
       setIsRecording(true);
-    } catch (err) {
+    } catch {
       alert("Microphone access required!");
     }
   };
 
   const stopRecording = () => {
-    if (mediaRecorderRef.current) {
+    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
       mediaRecorderRef.current.stop();
       setIsRecording(false);
     }
   };
 
   const handleLogout = () => {
+    socket.disconnect();
     localStorage.clear();
     navigate("/");
   };
+
+  const handleCloseCall = useCallback(() => {
+    setCallState({ isCalling: false, isVideo: false });
+    setIncomingCall(null);
+  }, []);
 
   return (
     <div
@@ -342,7 +410,7 @@ const Profile = () => {
           <div className="messages-area">
             {messages.map((msg, index) => (
               <div
-                key={index}
+                key={msg._id || index}
                 className={`message-bubble ${
                   msg.sender === currentUser._id ? "sent" : "received"
                 }`}
@@ -354,6 +422,7 @@ const Profile = () => {
                 )}
               </div>
             ))}
+            <div ref={messagesEndRef} />
           </div>
 
           {activeChat && (
@@ -389,6 +458,9 @@ const Profile = () => {
               placeholder="Search by Email or User ID"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") handleSearch();
+              }}
             />
             <button onClick={handleSearch}>Search</button>
           </div>
@@ -412,14 +484,45 @@ const Profile = () => {
         </aside>
       )}
 
+      {/* INCOMING CALL PROMPT */}
+      {incomingCall && !callState.isCalling && (
+        <div className="incoming-call-banner">
+          <p>
+            {incomingCall.isVideo ? "📹" : "📞"} Incoming{" "}
+            {incomingCall.isVideo ? "Video" : "Voice"} Call from{" "}
+            <strong>{incomingCall.name}</strong>
+          </p>
+          <div className="incoming-call-actions">
+            <button
+              className="btn-save"
+              onClick={() =>
+                setCallState({ isCalling: true, isVideo: incomingCall.isVideo })
+              }
+            >
+              Accept
+            </button>
+            <button
+              className="btn-logout"
+              onClick={() => {
+                socket.emit("end-call", { to: incomingCall.from });
+                setIncomingCall(null);
+              }}
+            >
+              Decline
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* CALL MODAL OVERLAY */}
       {callState.isCalling && (
         <CallModal
           socket={socket}
           currentUser={currentUser}
           activeChat={activeChat}
+          incomingCall={incomingCall}
           isVideo={callState.isVideo}
-          onClose={() => setCallState({ isCalling: false, isVideo: false })}
+          onClose={handleCloseCall}
         />
       )}
     </div>

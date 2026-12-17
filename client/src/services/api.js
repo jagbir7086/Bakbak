@@ -1,15 +1,16 @@
 import axios from "axios";
+import { BACKEND_URL } from "./socket";
 
 const API = axios.create({
-  baseURL: import.meta.env.VITE_BACKEND_URL || "http://localhost:5000/api",
+  baseURL: `${BACKEND_URL}/api`,
   withCredentials: true,
 });
 
 // Request Interceptor: Auto-attach JWT Token from localStorage
 API.interceptors.request.use((config) => {
-  const user = JSON.parse(localStorage.getItem("bakbak_user"));
-  if (user && user.token) {
-    config.headers.Authorization = `Bearer ${user.token}`;
+  const token = localStorage.getItem("token");
+  if (token) {
+    config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
 });

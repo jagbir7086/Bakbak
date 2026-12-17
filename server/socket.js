@@ -6,6 +6,7 @@ module.exports = function (io, onlineUsers) {
 
     // Register Logged-in User
     socket.on("register-user", (userId) => {
+      if (!userId) return;
       onlineUsers.set(userId, socket.id);
       io.emit("get-online-users", Array.from(onlineUsers.keys()));
     });
@@ -15,6 +16,7 @@ module.exports = function (io, onlineUsers) {
       "send-message",
       async ({ sender, recipient, text, audioUrl, messageType }) => {
         try {
+          if (!sender || !recipient) return;
           const newMessage = new Message({
             sender,
             recipient,
@@ -55,6 +57,13 @@ module.exports = function (io, onlineUsers) {
       const callerSocketId = onlineUsers.get(data.to);
       if (callerSocketId) {
         io.to(callerSocketId).emit("call-accepted", data.signal);
+      }
+    });
+
+    socket.on("end-call", ({ to }) => {
+      const targetSocketId = onlineUsers.get(to);
+      if (targetSocketId) {
+        io.to(targetSocketId).emit("call-ended");
       }
     });
 

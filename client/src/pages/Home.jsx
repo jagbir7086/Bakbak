@@ -1,9 +1,11 @@
-import React, { useState } from "react";
+import { useState } from "react";
 import { useNavigate } from "react-router-dom";
+import { BACKEND_URL } from "../services/socket";
 import "./Home.css";
 
 const Home = () => {
   const [isSignUp, setIsSignUp] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [formData, setFormData] = useState({
     name: "",
     email: "",
@@ -20,6 +22,7 @@ const Home = () => {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
 
     // FIXED: /signin ko /login se replace kiya
     const endpoint = isSignUp ? "/api/auth/signup" : "/api/auth/login";
@@ -33,7 +36,8 @@ const Home = () => {
       : { identifier: formData.identifier, password: formData.password };
 
     try {
-      const res = await fetch(`http://localhost:5000${endpoint}`, {
+      setLoading(true);
+      const res = await fetch(`${BACKEND_URL}${endpoint}`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
@@ -47,8 +51,10 @@ const Home = () => {
       } else {
         alert(data.message || "Something went wrong");
       }
-    } catch (err) {
+    } catch {
       alert("Server error, make sure Backend is running!");
+    } finally {
+      setLoading(false);
     }
   };
 
@@ -58,12 +64,14 @@ const Home = () => {
         <h1>🗣️ BakBak Chatting App</h1>
         <div className="auth-toggle">
           <button
+            type="button"
             className={!isSignUp ? "active" : ""}
             onClick={() => toggleMode(false)}
           >
             Sign In
           </button>
           <button
+            type="button"
             className={isSignUp ? "active" : ""}
             onClick={() => toggleMode(true)}
           >
@@ -109,8 +117,8 @@ const Home = () => {
             }
             required
           />
-          <button type="submit" className="submit-btn">
-            {isSignUp ? "Register" : "Login"}
+          <button type="submit" className="submit-btn" disabled={loading}>
+            {loading ? "Please wait..." : isSignUp ? "Register" : "Login"}
           </button>
         </form>
       </main>

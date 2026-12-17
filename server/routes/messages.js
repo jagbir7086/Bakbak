@@ -1,11 +1,15 @@
 const express = require("express");
 const Message = require("../models/Message");
+const protect = require("../middleware/authmiddleware");
 const router = express.Router();
 
 // Fetch Messages between two users
-router.get("/:userId/:partnerId", async (req, res) => {
+router.get("/:userId/:partnerId", protect, async (req, res) => {
   try {
     const { userId, partnerId } = req.params;
+    if (req.user.id !== userId && req.user.id !== partnerId) {
+      return res.status(403).json({ message: "Forbidden" });
+    }
     const messages = await Message.find({
       $or: [
         { sender: userId, recipient: partnerId },

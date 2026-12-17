@@ -15,11 +15,16 @@ const app = express();
 const server = http.createServer(app);
 
 // 1. Array-based CORS handling (Local & Production cross-origin support)
+const envOrigins = (process.env.CLIENT_URL || "")
+  .split(",")
+  .map((origin) => origin.trim().replace(/\/$/, ""))
+  .filter(Boolean);
+
 const ALLOWED_ORIGINS = [
-  process.env.CLIENT_URL,
+  ...envOrigins,
   "http://localhost:5173",
   "http://localhost:3000",
-].filter(Boolean);
+];
 
 const corsOptions = {
   origin: ALLOWED_ORIGINS,
@@ -50,6 +55,7 @@ app.use((req, res) => {
 // 2. Socket.io Config with CORS Options
 const io = new Server(server, {
   cors: corsOptions,
+  maxHttpBufferSize: 5e6,
 });
 const onlineUsers = new Map();
 initSocket(io, onlineUsers);

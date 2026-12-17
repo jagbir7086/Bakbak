@@ -388,3 +388,28 @@
   50% { opacity: 0.5; }
   100% { opacity: 1; }
 }
+
+.incoming-call-banner {
+  position: fixed;
+  bottom: 24px;
+  right: 24px;
+  background-color: #111827;
+  border: 1px solid #6366f1;
+  border-radius: 12px;
+  padding: 16px 20px;
+  box-shadow: 0 10px 25px rgba(0, 0, 0, 0.5);
+  z-index: 999;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.incoming-call-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+
+.message-bubble audio {
+  max-width: 100%;
+}
